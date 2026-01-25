@@ -1,15 +1,51 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  annotations:
-    kubectl.kubernetes.io/last-applied-configuration: |
-      {"apiVersion":"v1","kind":"ConfigMap","metadata":{"annotations":{},"labels":{"app.kubernetes.io/component":"notifications-controller","app.kubernetes.io/name":"argocd-notifications-controller","app.kubernetes.io/part-of":"argocd"},"name":"argocd-notifications-cm","namespace":"argocd"}}
-  creationTimestamp: "2026-01-03T17:38:43Z"
+  name: argocd-notifications-cm
+  namespace: argocd
   labels:
     app.kubernetes.io/component: notifications-controller
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/part-of: argocd
-  name: argocd-notifications-cm
-  namespace: argocd
-  resourceVersion: "1137156"
-  uid: 879cfac1-480b-40dc-8f8e-bc25f8e3c4c3
+data:
+  # Optional context (useful later)
+  context: |
+    argocdUrl: https://localhost:8080
+
+  # Webhook service pointing to your receiver app
+  service.webhook.event-receiver: |
+    url: http://argocd-event-receiver.argocd-events.svc.cluster.local:8080/webhook
+    headers:
+      - name: Content-Type
+        value: application/json
+
+  # Template defining payload sent on deploy success
+  template.deploy-event: |
+    webhook:
+      event-receiver:
+        method: POST
+        body: |
+          {
+            "application": "{{.app.metadata.name}}",
+            "project": "{{.app.spec.project}}",
+            "syncStatus": "{{.app.status.sync.status}}",
+            "healthStatus": "{{.app.status.health.status}}",
+            "revision": "{{.app.status.operationState.operation.sync.revision}}",
+            "startedAt": "{{.app.status.operationState.startedAt}}",
+            "finishedAt": "{{.app.status.operationState.finishedAt}}"
+          }
+
+  # Trigger when a deployment (sync) succeeds
+  trigger.on-deploy-succeeded: |
+    - description: Application deployment succeeded
+      when: app.status.operationState.phase in ['Succeeded']
+      send:
+        - deploy-event
+
+  # Subscription: who receives which triggers
+  subscriptions: |
+    - recipients:
+        - event-receiver
+      triggers:
+        - on-deploy-succeeded
+
